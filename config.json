@@ -1,0 +1,70 @@
+{
+  "farm": {
+    "name": "Example Corn Farm",
+    "acres": "1200",
+    "yield": "165",
+    "storage": "200000",
+    "cost": "950000"
+  },
+  "buyers": [
+    {
+      "id": "blue_flint",
+      "name": "Blue Flint (ethanol)",
+      "trucking": "0.10",
+      "source": "manual",
+      "method": "estimate",
+      "basis": "0.10",
+      "uncert": null
+    },
+    {
+      "id": "wilton",
+      "name": "Wilton Elevator",
+      "trucking": "0.05",
+      "source": "manual",
+      "method": "estimate",
+      "basis": "0.02",
+      "uncert": null
+    },
+    {
+      "id": "gevo",
+      "name": "Red Trail Energy / Gevo",
+      "trucking": "0.08",
+      "source": "manual",
+      "method": "estimate",
+      "basis": "0.15",
+      "uncert": null
+    }
+  ],
+  "alerts": {
+    "thresholds": [
+      5,
+      10,
+      15
+    ],
+    "method": "desktop",
+    "cooldown_hours": 24,
+    "email": {
+      "smtp_host": "",
+      "smtp_port": 587,
+      "username": "",
+      "password": "",
+      "from": "",
+      "to": ""
+    },
+    "sms": {
+      "account_sid": "",
+      "auth_token": "",
+      "from": "",
+      "to": ""
+    }
+  },
+  "bids_stale_hours": 24,
+  "market": {
+    "source": "yahoo",
+    "futures_symbol": "ZC=F",
+    "scale": "0.01",
+    "delivery_label": "front-month",
+    "cache_minutes": 15,
+    "estimate_uncert": "0.10"
+  }
+}
