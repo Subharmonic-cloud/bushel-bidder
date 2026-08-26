@@ -10,11 +10,13 @@ from pathlib import Path
 from typing import Any, Callable, TypeVar
 
 from .models import (
-    Config, Bid, AlertState, MarketConfig,
+    Config, Bid, AlertState, MarketConfig, ScrapeStatus,
     config_from_dict, config_to_dict,
     bid_from_dict, bid_to_dict,
     alert_state_from_dict, alert_state_to_dict,
     market_from_dict, market_to_dict,
+    scrape_status_from_dict, scrape_status_to_dict,
+    d as _d,
 )
 
 T = TypeVar("T")
@@ -25,6 +27,7 @@ BIDS_FILE = APP_DIR / "bids.json"
 STATE_FILE = APP_DIR / "alert_state.json"
 ALERTS_LOG = APP_DIR / "alerts.log"
 MARKET_CACHE_FILE = APP_DIR / "market_cache.json"
+SCRAPE_STATUS_FILE = APP_DIR / "scrape_status.json"
 
 
 # Default buyer definitions
@@ -92,12 +95,14 @@ def save_bids(bids: dict[str, Bid]) -> None:
     _save_json(BIDS_FILE, {bid_id: bid_to_dict(b) for bid_id, b in bids.items()})
 
 
-def upsert_bid(bids: dict[str, Bid], buyer_id: str, gross: str | float) -> Bid:
+def upsert_bid(bids: dict[str, Bid], buyer_id: str, gross: str | float,
+               source: str = "manual") -> Bid:
     """Create or update a bid, returning the new bid."""
     bid = Bid(
         buyer_id=buyer_id,
-        gross=str(gross),  # Decimal conversion happens in model
+        gross=_d(gross),
         updated=datetime.now(),
+        source=source,
     )
     bids[buyer_id] = bid
     return bid
@@ -143,6 +148,17 @@ def save_market_cache(cache: MarketCache) -> None:
         "ts": cache.ts,
         "stale": cache.stale,
     })
+
+
+# --- Scrape Status ---
+
+def load_scrape_status() -> dict[str, ScrapeStatus]:
+    raw = _load_json(SCRAPE_STATUS_FILE, dict)
+    return {k: scrape_status_from_dict(k, v) for k, v in raw.items()}
+
+
+def save_scrape_status(status: dict[str, ScrapeStatus]) -> None:
+    _save_json(SCRAPE_STATUS_FILE, {k: scrape_status_to_dict(v) for k, v in status.items()})
 
 
 # --- Alerts Log ---

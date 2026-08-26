@@ -5,3 +5,5 @@ adws/adw_data/sssf.db*
 .env
 __pycache__/
 *.pyc
+.gstack/
+scrape_status.json

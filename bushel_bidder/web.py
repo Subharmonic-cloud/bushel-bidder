@@ -2,594 +2,558 @@
 
 from __future__ import annotations
 import urllib.parse
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from decimal import Decimal
 
-from .models import Config, ComputeResult
-from .storage import load_config, load_bids
+from .models import Config, ComputeResult, Bid, BidSource
+from .storage import (
+    load_config, load_bids, save_bids,
+    load_scrape_status,
+)
+from .market import refresh_all_bids, bid_status
 from .compute import compute
 
 
-# --- Clean 2020s CSS ---
+# --- Farm-native warm CSS ---
 
 DASH_CSS = """
-/* Bushel Bidder - Clean Modern Dashboard */
 *, *::before, *::after { box-sizing: border-box; }
 
 :root {
-  --bg: #fafafa;
-  --surface: #ffffff;
-  --text: #171717;
-  --text-muted: #737373;
-  --text-dim: #a3a3a3;
-  --border: #e5e5e5;
-  --border-subtle: #f0f0f0;
-  --accent: #16a34a;
-  --accent-soft: #dcfce7;
-  --danger: #dc2626;
-  --danger-soft: #fef2f2;
-  --amber: #d97706;
-  --amber-soft: #fffbeb;
-  --mono: 'SF Mono', 'Cascadia Code', 'Fira Code', 'JetBrains Mono', ui-monospace, monospace;
-  --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-  --radius: 8px;
-  --radius-lg: 12px;
+  --bg: #faf6ef;
+  --surface: #fffdf8;
+  --surface-2: #f4eddd;
+  --text: #2b261d;
+  --text-muted: #7a705d;
+  --text-dim: #a89e8a;
+  --border: #e3dac6;
+  --primary: #2f6b3a;
+  --primary-soft: #e3efe4;
+  --accent: #b45309;
+  --accent-soft: #fdeed3;
+  --danger: #b91c1c;
+  --danger-soft: #fdeaea;
+  --info: #475569;
+  --info-soft: #e7ecf2;
+  --shadow: 0 1px 3px rgba(60,50,30,.08), 0 4px 14px rgba(60,50,30,.06);
+  --mono: ui-monospace, 'SF Mono', 'Cascadia Code', monospace;
+  --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --radius: 10px;
+  --radius-lg: 16px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0a0a0a;
-    --surface: #171717;
-    --text: #ededed;
-    --text-muted: #a3a3a3;
-    --text-dim: #525252;
-    --border: #262626;
-    --border-subtle: #1f1f1f;
-    --accent: #22c55e;
-    --accent-soft: #14532d;
-    --danger: #ef4444;
-    --danger-soft: #450a0a;
-    --amber: #f59e0b;
-    --amber-soft: #451a03;
+    --bg: #141210;
+    --surface: #1e1b16;
+    --surface-2: #27231c;
+    --text: #ede7da;
+    --text-muted: #a89e8a;
+    --text-dim: #6e6552;
+    --border: #352f24;
+    --primary: #6fbf7c;
+    --primary-soft: #1d3322;
+    --accent: #e8a04b;
+    --accent-soft: #3c2a12;
+    --danger: #ef6b6b;
+    --danger-soft: #3d1717;
+    --info: #9db2cc;
+    --info-soft: #232b36;
+    --shadow: 0 1px 3px rgba(0,0,0,.4), 0 4px 14px rgba(0,0,0,.3);
   }
 }
 
 html { font-size: 16px; }
 body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--sans);
-  line-height: 1.5;
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: var(--sans); line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+}
+
+/* --- Sticky top bar --- */
+.topbar {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px 20px;
+  background: var(--primary);
+  color: #fff;
+  box-shadow: var(--shadow);
+}
+.topbar .wordmark { font-size: 1.125rem; font-weight: 700; letter-spacing: -0.01em; }
+.topbar .spacer { flex: 1; }
+.chip {
+  font-family: var(--mono); font-size: 0.75rem;
+  background: rgba(255,255,255,.15); border-radius: 999px;
+  padding: 5px 12px; white-space: nowrap;
+}
+.btn-refresh {
+  padding: 8px 16px; min-height: 40px;
+  background: var(--surface);
+  color: var(--primary);
+  border: 1px solid rgba(0,0,0,.12);
+  border-radius: 8px;
+  font-size: 0.8125rem; font-weight: 700; cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0,0,0,.15);
+}
+.btn-refresh:hover { filter: brightness(.97); }
+.btn-refresh:active { transform: scale(0.98); }
+
+/* --- Flash banner --- */
+.flash {
+  max-width: 1060px; margin: 20px auto -8px; padding: 0 20px;
+}
+.flash .inner {
+  background: var(--accent-soft); border: 1px solid var(--accent);
+  border-radius: var(--radius); padding: 12px 16px;
+  font-size: 0.875rem;
 }
 
 /* --- Layout --- */
-.wrap {
-  max-width: 860px;
-  margin: 0 auto;
-  padding: 48px 24px 96px;
-}
+.wrap { max-width: 1060px; margin: 0 auto; padding: 28px 20px 96px; }
 
-/* --- Header --- */
-header {
-  margin-bottom: 40px;
+/* --- Stat strip --- */
+.stats {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;
+  margin-bottom: 32px;
 }
-header h1 {
-  margin: 0;
-  font-size: 1.5rem;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  color: var(--text);
+.stat {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow);
+  padding: 18px 20px;
 }
-header .sub {
-  color: var(--text-muted);
-  font-size: 0.8125rem;
-  margin-top: 4px;
-  font-family: var(--mono);
+.stat .label {
+  font-size: 0.6875rem; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.08em; color: var(--text-muted); margin-bottom: 6px;
 }
+.stat .value {
+  font-size: 1.625rem; font-weight: 700; letter-spacing: -0.02em;
+  font-family: var(--mono); font-variant-numeric: tabular-nums;
+}
+.stat.hero-stat .value { font-size: 2.25rem; color: var(--primary); }
+.stat .sub { font-size: 0.75rem; color: var(--text-dim); margin-top: 4px; font-family: var(--mono); }
 
 /* --- Disclaimer --- */
 .disc {
-  background: var(--amber-soft);
-  border: 1px solid var(--amber);
-  border-radius: var(--radius);
-  padding: 12px 16px;
-  font-size: 0.8125rem;
-  line-height: 1.6;
-  color: var(--text);
-  margin-bottom: 32px;
-}
-.disc strong { font-weight: 600; }
-
-/* --- Hero / Breakeven --- */
-.hero {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 32px;
-  margin-bottom: 32px;
-}
-.hero-label {
-  font-size: 0.6875rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-muted);
-  margin-bottom: 8px;
-}
-.hero-value {
-  font-size: 3.5rem;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.03em;
-  font-variant-numeric: tabular-nums;
-}
-.hero-value .unit {
-  font-size: 1.25rem;
-  font-weight: 500;
-  color: var(--text-muted);
-  margin-left: 2px;
-}
-.hero-meta {
-  margin-top: 16px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 24px;
-  font-size: 0.8125rem;
-  color: var(--text-muted);
-  font-family: var(--mono);
-}
-.hero-meta span {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.hero-meta .dot {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: var(--text-dim);
+  background: var(--accent-soft); border: 1px solid var(--accent);
+  border-radius: var(--radius); padding: 12px 16px;
+  font-size: 0.8125rem; line-height: 1.6; margin-bottom: 28px;
 }
 
-/* --- Section Headers --- */
+/* --- Section heads --- */
 .section-head {
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-  margin-bottom: 12px;
+  display: flex; align-items: baseline; justify-content: space-between;
+  font-size: 0.75rem; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.08em; color: var(--text-muted); margin-bottom: 12px;
 }
 
-/* --- Buyer Cards --- */
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 1px;
-  background: var(--border);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  margin-bottom: 32px;
+/* --- Status pills --- */
+.pill {
+  display: inline-block; font-size: 0.625rem; font-weight: 700;
+  letter-spacing: 0.05em; text-transform: uppercase;
+  padding: 3px 9px; border-radius: 999px; vertical-align: middle;
 }
-.card {
-  background: var(--surface);
-  padding: 24px;
-}
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 16px;
-}
-.buyer-name {
-  font-size: 0.9375rem;
-  font-weight: 600;
-  color: var(--text);
-}
-.tag {
-  font-size: 0.625rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  padding: 3px 8px;
-  border-radius: 4px;
-  background: var(--border-subtle);
-  color: var(--text-muted);
+.pill.fresh { background: var(--primary-soft); color: var(--primary); }
+.pill.stale { background: var(--accent-soft); color: var(--accent); }
+.pill.manual-fallback, .pill.manual { background: var(--info-soft); color: var(--info); }
+.pill.none { background: transparent; border: 1px dashed var(--border); color: var(--text-dim); }
+.tag-est {
+  font-size: 0.5625rem; font-weight: 700; letter-spacing: 0.05em;
+  text-transform: uppercase; padding: 2px 6px; border-radius: 4px;
+  background: var(--surface-2); color: var(--text-muted);
 }
 
-/* --- Data Rows --- */
-.data-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 16px;
+/* --- Buyer table (desktop) --- */
+.buyer-table-wrap {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow);
+  overflow-x: auto; margin-bottom: 36px;
 }
-.data-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-size: 0.8125rem;
+table.buyer-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+.buyer-table th {
+  text-align: left; font-size: 0.6875rem; text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--text-muted);
+  padding: 14px 16px; border-bottom: 1px solid var(--border);
 }
-.data-row .label {
-  color: var(--text-muted);
-}
-.data-row .value {
-  font-family: var(--mono);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.data-row .value.muted {
-  color: var(--text-dim);
-  font-weight: 400;
-}
-
-/* --- Net Price --- */
-.net-price {
-  font-size: 1.75rem;
-  font-weight: 700;
-  font-family: var(--mono);
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-  margin: 16px 0 12px;
-}
-.net-price.above { color: var(--accent); }
-.net-price.below { color: var(--danger); }
-
-/* --- Margin Badge --- */
-.margin-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-}
-.margin-badge.above {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.margin-badge.below {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-/* --- Range (uncertainty) --- */
-.range {
-  font-size: 0.75rem;
-  color: var(--text-dim);
-  font-family: var(--mono);
-  margin-top: 8px;
-  font-variant-numeric: tabular-nums;
-}
-
-/* --- Confidence --- */
-.conf {
-  margin-top: 8px;
-  font-size: 0.75rem;
-  font-weight: 500;
-}
-.conf.ok { color: var(--accent); }
-.conf.warn { color: var(--amber); }
-
-/* --- Tier Chips --- */
-.tiers {
-  margin-top: 12px;
-  display: flex;
-  gap: 6px;
-}
+.buyer-table td { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.buyer-table tr:last-child td { border-bottom: none; }
+.buyer-table .num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.buyer-table .buyer-cell { font-weight: 600; }
+.buyer-table .net-pos { color: var(--primary); font-weight: 700; }
+.buyer-table .net-neg { color: var(--danger); font-weight: 700; }
+.tiers { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .tier {
-  font-size: 0.6875rem;
-  font-weight: 600;
-  padding: 4px 10px;
-  border-radius: 4px;
-  background: var(--border-subtle);
-  color: var(--text-dim);
-  font-family: var(--mono);
+  font-size: 0.6875rem; font-weight: 600; padding: 3px 8px;
+  border-radius: 4px; background: var(--surface-2); color: var(--text-dim);
+  font-family: var(--mono); border: 1px solid var(--border);
 }
 .tier.on {
-  background: var(--accent);
-  color: #fff;
+  background: var(--primary); color: #fff;
+  border-color: var(--primary); font-weight: 700;
 }
+.updated-cell { color: var(--text-dim); font-size: 0.75rem; font-family: var(--mono); white-space: nowrap; }
+.updated-cell.stale { opacity: 0.55; }
 
-/* --- No Bid --- */
-.no-bid {
-  color: var(--text-dim);
-  font-size: 0.875rem;
-  font-style: italic;
+/* --- Buyer cards (mobile) --- */
+.buyer-cards { display: none; }
+.bcard {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow);
+  padding: 18px; margin-bottom: 12px;
 }
+.bcard-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+.bcard-name { font-weight: 600; font-size: 0.9375rem; }
+.bcard .net-price { font-size: 1.625rem; font-weight: 700; font-family: var(--mono); margin: 6px 0; }
+.bcard .net-price.pos { color: var(--primary); }
+.bcard .net-price.neg { color: var(--danger); }
+.brow { display: flex; justify-content: space-between; font-size: 0.8125rem; padding: 3px 0; }
+.brow .label { color: var(--text-muted); }
+.brow .val { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
-/* --- Bid Form --- */
-.form-section {
-  margin-bottom: 32px;
-}
+/* --- Bid form --- */
 .form-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 24px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow);
+  overflow: hidden; margin-bottom: 36px;
 }
-.form-card h2 {
-  margin: 0 0 20px;
-  font-size: 0.9375rem;
-  font-weight: 600;
+.form-row {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 14px 20px; border-bottom: 1px solid var(--border);
 }
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 16px;
+.form-row:last-of-type { border-bottom: none; }
+.form-row .fname { flex: 1 1 180px; font-weight: 600; font-size: 0.875rem; }
+.form-row input[type="number"] {
+  width: 130px; padding: 11px 12px; min-height: 44px;
+  border: 1px solid var(--border); border-radius: 8px;
+  font-size: 1rem; font-family: var(--mono);
+  background: var(--bg); color: var(--text);
 }
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.form-row input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.clear-label {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 0.75rem; color: var(--text-muted); cursor: pointer;
 }
-.field label {
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--text-muted);
+.clear-label input { accent-color: var(--danger); width: 16px; height: 16px; }
+.form-actions { padding: 16px 20px 20px; }
+.btn-save {
+  padding: 12px 24px; min-height: 44px;
+  background: var(--primary); color: #fff;
+  border: none; border-radius: 8px;
+  font-size: 0.875rem; font-weight: 700; cursor: pointer;
 }
-.field .mode {
-  font-weight: 400;
-  color: var(--text-dim);
-}
-.field input {
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 0.9375rem;
-  font-family: var(--mono);
-  background: var(--bg);
-  color: var(--text);
-  transition: border-color 0.15s;
-}
-.field input:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-.field input::placeholder { color: var(--text-dim); }
-.btn {
-  grid-column: 1 / -1;
-  justify-self: start;
-  padding: 10px 20px;
-  background: var(--text);
-  color: var(--bg);
-  border: none;
-  border-radius: 6px;
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: opacity 0.15s;
-  margin-top: 4px;
-}
-.btn:hover { opacity: 0.85; }
-.btn:active { transform: scale(0.98); }
+.btn-save:hover { filter: brightness(1.08); }
+.form-hint { font-size: 0.75rem; color: var(--text-dim); margin-top: 8px; }
 
 /* --- Footer --- */
 .foot {
-  color: var(--text-dim);
-  font-size: 0.75rem;
-  margin-top: 48px;
-  text-align: center;
+  color: var(--text-dim); font-size: 0.75rem;
+  margin-top: 48px; text-align: center; line-height: 1.7;
 }
 
 /* --- Responsive --- */
-@media (max-width: 640px) {
-  .wrap { padding: 32px 16px 64px; }
-  .hero { padding: 24px; }
-  .hero-value { font-size: 2.5rem; }
-  .card { padding: 20px; }
-  .form-card { padding: 20px; }
-  .grid { gap: 1px; }
+@media (max-width: 900px) {
+  .stats { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 767px) {
+  table.buyer-table { display: none; }
+  .buyer-cards { display: block; }
+}
+@media (min-width: 768px) {
+  .buyer-cards { display: none; }
+}
+@media (max-width: 480px) {
+  .wrap { padding: 20px 14px 72px; }
+  .stats { grid-template-columns: 1fr; gap: 10px; }
+  .topbar { padding: 10px 14px; }
+  .form-row { padding: 12px 14px; }
 }
 """
 
 
 # --- HTML Generation ---
 
-def _money(d: Decimal | None) -> str:
-    if d is None:
+def _money(d_: Decimal | None) -> str:
+    if d_ is None:
         return "—"
-    return f"${d:,.2f}"
+    return f"${d_:,.2f}"
 
 
-def _pct(d: Decimal | None) -> str:
-    if d is None:
+def _money_compact(d_: Decimal | None) -> str:
+    """Compact money for tight KPI sub-lines: $950k, $1.2m."""
+    if d_ is None:
         return "—"
-    return f"{d:.1f}%"
+    if abs(d_) >= 1_000_000:
+        return f"${d_ / 1_000_000:.2g}m"
+    if abs(d_) >= 1_000:
+        return f"${d_ / 1_000:.0f}k"
+    return f"${d_:,.0f}"
 
 
-def _build_cards(result: ComputeResult, config: Config) -> str:
+def _pct(d_: Decimal | None) -> str:
+    if d_ is None:
+        return "—"
+    return f"{d_:.1f}%"
+
+
+PILL_LABELS = {
+    "fresh": "Fresh",
+    "stale": "Stale",
+    "manual-fallback": "Manual",
+    "manual": "Manual",
+    "none": "No bid",
+}
+
+
+def _pill(status: str) -> str:
+    label = PILL_LABELS.get(status, status)
+    return f'<span class="pill {status}">{label}</span>'
+
+
+def _tier_chips(thresholds, cleared) -> str:
+    return "".join(
+        f'<span class="tier {"on" if t in cleared else ""}">+{t}%</span>'
+        for t in thresholds
+    )
+
+
+def _buyer_data(row, config: Config, status: str) -> dict:
+    """One source of truth per buyer for both table and card markup."""
+    above = row.margin is not None and row.margin >= 0
+    gross = _money(row.gross)
+    if row.has_bid and row.uncert > 0:
+        gross += f" ±{_money(row.uncert)}"
+    return {
+        "name": row.buyer.name,
+        "estimated": row.estimated,
+        "status": status,
+        "pill": _pill(status),
+        "gross": gross if row.has_bid else "—",
+        "freight": "-" + _money(row.buyer.trucking),
+        "net": _money(row.net),
+        "net_cls": "pos" if above else "neg",
+        "margin": f"{'+' if above else ''}{_pct(row.margin_pct)}",
+        "tiers": _tier_chips(config.alerts.thresholds, row.cleared),
+        "updated": (row.updated or "")[:16].replace("T", " "),
+    }
+
+
+def _build_table_rows(rows, config: Config, statuses: dict) -> str:
+    trs = []
+    for row in rows:
+        b = _buyer_data(row, config, statuses.get(row.buyer.id, "none"))
+        if not row.has_bid:
+            trs.append(f"""
+<tr>
+  <td class="buyer-cell">{b['name']} <span class="tag-est">{'EST' if b['estimated'] else ''}</span> {b['pill']}</td>
+  <td class="num muted">—</td><td class="num">-{_money(row.buyer.trucking)}</td>
+  <td class="num">—</td><td class="num">—</td><td></td><td class="updated-cell"></td>
+</tr>""")
+            continue
+        margin_cell = "—"
+        if row.margin is not None:
+            margin_cell = f'<span class="net-{b["net_cls"]}">{b["margin"]}</span>'
+        trs.append(f"""
+<tr>
+  <td class="buyer-cell">{b['name']}{' <span class="tag-est">est</span>' if b['estimated'] else ''} {b['pill']}</td>
+  <td class="num">{b['gross']}</td>
+  <td class="num">{b['freight']}</td>
+  <td class="num">{b['net']}</td>
+  <td class="num">{margin_cell}</td>
+  <td><div class="tiers">{b['tiers']}</div></td>
+  <td class="updated-cell{' stale' if b['status'] == 'stale' else ''}">{b['updated']}</td>
+</tr>""")
+    return "".join(trs)
+
+
+def _build_cards_html(rows, config: Config, statuses: dict) -> str:
     cards = []
-    breakeven = result.breakeven
-    
-    for row in result.rows:
-        name = row.buyer.name
-        est = " <span class='tag'>EST</span>" if row.estimated else ""
-
-        if not row.has_bid or breakeven is None:
+    for row in rows:
+        b = _buyer_data(row, config, statuses.get(row.buyer.id, "none"))
+        est_tag = ' <span class="tag-est">est</span>' if b["estimated"] else ""
+        if not row.has_bid:
             cards.append(f"""
-<div class="card">
-  <div class="card-header">
-    <span class="buyer-name">{name}</span>
-  </div>
-  <div class="no-bid">No bid entered</div>
+<div class="bcard">
+  <div class="bcard-head"><span class="bcard-name">{b['name']}{est_tag}</span>{b['pill']}</div>
+  <div class="brow"><span class="label">Net</span><span class="val">No bid entered</span></div>
 </div>""")
             continue
-
-        u = row.uncert
-        above = row.margin is not None and row.margin >= 0
-
-        # Bid display
-        gross = _money(row.gross)
-        if u > 0:
-            gross += f' <span class="value muted">±{_money(u)}</span>'
-
-        # Net display
-        net = _money(row.net)
-        if u > 0:
-            net += f' <span class="value muted">±{_money(u)}</span>'
-        net_cls = "above" if above else "below"
-
-        # Margin badge
-        margin_pct = row.margin_pct or Decimal("0")
-        margin_sign = "+" if above else ""
-        badge_cls = "above" if above else "below"
-
-        # Range
-        range_html = ""
-        if u > 0 and row.pct_low is not None and row.pct_high is not None:
-            range_html = f'<div class="range">{_pct(row.pct_low)} to {_pct(row.pct_high)} vs breakeven</div>'
-
-        # Confidence
-        conf_html = ""
-        if u > 0:
-            if row.confirmed:
-                conf_html = '<div class="conf ok">Confirmed even at low end</div>'
-            else:
-                conf_html = '<div class="conf warn">Within noise — confirm with plant</div>'
-
-        # Tiers
-        tiers = "".join(
-            f'<span class="tier {"on" if t in row.cleared else ""}">+{t}%</span>'
-            for t in config.alerts.thresholds
-        )
-
         cards.append(f"""
-<div class="card">
-  <div class="card-header">
-    <span class="buyer-name">{name}{est}</span>
-    <span class="margin-badge {badge_cls}">{margin_sign}{_pct(margin_pct)}</span>
-  </div>
-  <div class="net-price {net_cls}">{net}</div>
-  <div class="data-rows">
-    <div class="data-row">
-      <span class="label">Gross bid</span>
-      <span class="value">{gross}</span>
-    </div>
-    <div class="data-row">
-      <span class="label">Freight</span>
-      <span class="value muted">-{_money(row.buyer.trucking)}</span>
-    </div>
-  </div>
-  {range_html}
-  {conf_html}
-  <div class="tiers">{tiers}</div>
+<div class="bcard">
+  <div class="bcard-head"><span class="bcard-name">{b['name']}{est_tag}</span>{b['pill']}</div>
+  <div class="net-price {b['net_cls']}">{b['net']}</div>
+  <div class="brow"><span class="label">Gross bid</span><span class="val">{b['gross']}</span></div>
+  <div class="brow"><span class="label">Freight</span><span class="val">{b['freight']}</span></div>
+  <div class="brow"><span class="label">Margin vs breakeven</span><span class="val">{b['margin']}</span></div>
+  <div class="brow"><span class="label">Updated</span><span class="val">{b['updated']}</span></div>
+  <div class="tiers" style="margin-top:8px">{b['tiers']}</div>
 </div>""")
-    
     return "".join(cards)
 
 
-def _build_bid_form(config: Config, bids: dict) -> str:
-    bid_vals = {b.id: (bids.get(b.id).gross if bids.get(b.id) else "") for b in config.buyers}
-    
-    fields = []
+def _build_form_rows(config: Config, bids: dict) -> str:
+    rows = []
     for b in config.buyers:
-        mode = "est" if b.method == "estimate" else "manual"
-        val = bid_vals.get(b.id, "")
-        fields.append(f"""
-<div class="field">
-  <label>{b.name} <span class="mode">{mode}</span></label>
-  <input name="{b.id}" type="number" step="0.01" min="0" placeholder="0.00" value="{val}">
+        bid = bids.get(b.id)
+        val = bid.gross if bid else ""
+        src = ""
+        rows.append(f"""
+<div class="form-row">
+  <span class="fname">{b.name} {src}</span>
+  <input name="{b.id}" type="number" step="0.01" min="0" inputmode="decimal"
+         placeholder="0.00" value="{val}" aria-label="{b.name} cash bid">
+  <label class="clear-label"><input type="checkbox" name="{b.id}_clear" value="1"> Clear</label>
 </div>""")
-    
-    return "".join(fields)
+    return "".join(rows)
 
 
 def _build_futures_line(result: ComputeResult, config: Config) -> str:
     if result.futures_price is None:
         return ""
-    
+    stale = " · cached" if result.futures_stale else ""
     uncert = config.market.estimate_uncert
-    stale = " (cached)" if result.futures_stale else ""
-    return (f"Futures {result.futures_symbol}: "
-            f"{_money(result.futures_price)}/bu{stale} "
-            f"&plusmn;{_money(uncert)}")
+    return (f"{result.futures_symbol} {_money(result.futures_price)}/bu "
+            f"&plusmn;{_money(uncert)}{stale}")
 
 
 def _build_disc(config: Config, result: ComputeResult) -> str:
-    any_est = any(r.estimated for r in result.rows)
-    if not any_est:
+    if not any(r.estimated for r in result.rows):
         return ""
-    
-    uncert = config.market.estimate_uncert
     return f"""<div class="disc">
-<strong>Estimates are approximate.</strong> Built from public delayed futures + your basis, 
-with a &plusmn;{_money(uncert)}/bu band for quote delay, basis drift, and no live plant API. 
+<strong>Estimates are approximate.</strong> Built from public delayed futures + your basis,
+with a &plusmn;{_money(config.market.estimate_uncert)}/bu band for quote delay, basis drift, and no live plant API.
 Confirm with the plant before selling.
 </div>"""
 
 
-def render_dashboard(config: Config, bids: dict) -> str:
+def render_dashboard(config: Config, bids: dict, statuses: dict | None = None,
+                     flash: str | None = None) -> str:
+    statuses = statuses or {}
+    # Derive per-buyer status strings (fresh/stale/manual-fallback/none) from
+    # ScrapeStatus objects via market.bid_status(). Accepts either already-
+    # derived strings or raw ScrapeStatus values.
+    now = datetime.now()
+    status_strs = {
+        buyer.id: bid_status(bids.get(buyer.id), statuses.get(buyer.id),
+                             config.bids_stale_hours, now)
+        if not isinstance(statuses.get(buyer.id), str)
+        else statuses[buyer.id]
+        for buyer in config.buyers
+    }
+    statuses = status_strs
     result = compute(config, bids)
     breakeven = result.breakeven
     be_display = _money(breakeven) if breakeven else "not set"
-    
+
     fut_line = _build_futures_line(result, config)
     disc = _build_disc(config, result)
-    cards = _build_cards(result, config)
-    form = _build_bid_form(config, bids)
-    
+    table_rows = _build_table_rows(result.rows, config, statuses)
+    cards_html = _build_cards_html(result.rows, config, statuses)
+    form_rows = _build_form_rows(config, bids)
+
+    best_net = None
+    nets = [r.net for r in result.rows if r.net is not None]
+    if nets:
+        best_net = max(nets)
+
     bushels = result.bushels
     cost = result.farm.cost
-    acres = result.farm.acres
-    yld = result.farm.yield_per_acre
-    thresh = ", ".join(f"+{t}%" for t in config.alerts.thresholds)
-    
+
+    flash_html = f'<div class="flash"><div class="inner">{flash}</div></div>' if flash else ""
+
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Bushel Bidder</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<title>Bushel Bidder — {config.farm.name}</title>
 <style>{DASH_CSS}</style>
 </head>
 <body>
+<nav class="topbar">
+  <span class="wordmark">🌾 {config.farm.name or "Bushel Bidder"}</span>
+  <span class="spacer"></span>
+  {f'<span class="chip">{fut_line}</span>' if fut_line else ''}
+  <form method="post" action="/scrape" style="display:inline;margin:0">
+    <button type="submit" class="btn-refresh">⟳ Refresh bids</button>
+  </form>
+</nav>
+{flash_html}
 <div class="wrap">
-  <header>
-    <h1>Bushel Bidder</h1>
-    <div class="sub">{fut_line}</div>
-  </header>
-  {disc}
-  <div class="hero">
-    <div class="hero-label">Breakeven price</div>
-    <div class="hero-value">{be_display}<span class="unit">/bu</span></div>
-    <div class="hero-meta">
-      <span>{acres:,.0f} ac &times; {yld:.0f} bu/ac</span>
-      <span><span class="dot"></span></span>
-      <span>{bushels:,.0f} bu projected</span>
-      <span><span class="dot"></span></span>
-      <span>Cost {_money(cost)}</span>
-      <span><span class="dot"></span></span>
-      <span>Tiers {thresh}</span>
+  <div class="stats">
+    <div class="stat hero-stat">
+      <div class="label">Breakeven price</div>
+      <div class="value">{be_display}<span style="font-size:1rem;color:var(--text-muted)">/bu</span></div>
+      <div class="sub">{_money_compact(cost)} total cost</div>
+    </div>
+    <div class="stat">
+      <div class="label">Projected crop</div>
+      <div class="value">{bushels:,.0f}</div>
+      <div class="sub">bu &middot; {config.farm.acres:,.0f} ac &times; {config.farm.yield_per_acre:.0f}</div>
+    </div>
+    <div class="stat">
+      <div class="label">Best net bid</div>
+      <div class="value">{_money(best_net)}</div>
+      <div class="sub">after trucking</div>
+    </div>
+    <div class="stat">
+      <div class="label">Alert tiers</div>
+      <div style="margin-top:10px"><div class="tiers">{_tier_chips(config.alerts.thresholds, ())}</div></div>
+      <div class="sub" style="margin-top:10px">{config.alerts.method} alerts</div>
     </div>
   </div>
-  <div class="section-head">Buyers</div>
-  <div class="grid">{cards}</div>
-  <div class="form-section">
-    <div class="section-head">Update bids</div>
-    <div class="form-card">
-      <form method="post" action="/bids" class="form-grid">
-        {form}
-        <button type="submit" class="btn">Save bids</button>
-      </form>
-    </div>
+  {disc}
+  <div class="section-head"><span>Buyers</span><span>Refresh to update scraped prices</span></div>
+  <div class="buyer-table-wrap">
+    <table class="buyer-table">
+      <thead><tr>
+        <th>Buyer / status</th><th>Gross</th><th>Freight</th><th>Net</th>
+        <th>Margin</th><th>Tiers cleared</th><th>Updated</th>
+      </tr></thead>
+      <tbody>{table_rows}</tbody>
+    </table>
+  </div>
+  <div class="buyer-cards">{cards_html}</div>
+  <div class="section-head"><span>Your bids</span></div>
+  <div class="form-card">
+    <form method="post" action="/bids">
+      {form_rows}
+      <div class="form-actions">
+        <button type="submit" class="btn-save">Save bids</button>
+        <div class="form-hint">Manual entries overwrite scraped ones until the next successful refresh.</div>
+      </div>
+    </form>
   </div>
   <div class="foot">Local &middot; Private &middot; Alerts: {config.alerts.method} &middot; Farm data never leaves this machine</div>
 </div>
 </body>
 </html>"""
     return html
+
+
+# --- Form logic (pure, testable) ---
+
+def apply_bid_form(config: Config, bids: dict, form: dict) -> dict[str, Bid]:
+    """Apply posted form values to the bids dict. Pure: returns new dict."""
+    from .storage import upsert_bid
+
+    out = dict(bids)
+    for buyer in config.buyers:
+        clear = form.get(f"{buyer.id}_clear")
+        if clear and clear[0] in ("1", "on", "true"):
+            out.pop(buyer.id, None)
+            continue
+        if buyer.id not in form:
+            continue
+        val = form[buyer.id][0].strip()
+        if not val:
+            continue
+        try:
+            float(val)
+        except ValueError:
+            continue
+        out[buyer.id] = upsert_bid(out, buyer.id, val, source=BidSource.MANUAL)
+    return out
 
 
 # --- HTTP Handler ---
@@ -605,37 +569,43 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        html = render_dashboard(self._config(), load_bids())
+        html = render_dashboard(self._config(), load_bids(),
+                                load_scrape_status(), self.server.last_flash)
+        self.server.last_flash = None
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
         self.wfile.write(html.encode())
 
     def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", 0))
+        body = urllib.parse.parse_qs(self.rfile.read(length).decode())
+
+        if self.path.startswith("/scrape"):
+            config = self._config()
+            outcomes = refresh_all_bids(config)
+            ok = [o for o in outcomes if o.gross is not None]
+            blocked = [o for o in outcomes if o.blocked]
+            parts = []
+            if ok:
+                parts.append(f"{len(ok)} of {len(outcomes)} buyers refreshed")
+            else:
+                parts.append("no buyers refreshed")
+            notes = [f"{o.buyer_id}: {o.error}" for o in outcomes if o.gross is None and o.error]
+            if notes:
+                parts.append("; ".join(notes))
+            self.server.last_flash = " ⟷ ".join(parts) if parts else ""
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.end_headers()
+            return
+
         if not self.path.startswith("/bids"):
             self.send_response(404)
             self.end_headers()
             return
 
-        length = int(self.headers.get("Content-Length", 0))
-        body = urllib.parse.parse_qs(self.rfile.read(length).decode())
-        
-        config = self._config()
-        bids = load_bids()
-        
-        for buyer in config.buyers:
-            if buyer.id in body:
-                val = body[buyer.id][0].strip()
-                if val:
-                    try:
-                        from .storage import upsert_bid
-                        bids[buyer.id] = upsert_bid(bids, buyer.id, float(val))
-                    except ValueError:
-                        pass
-        
-        from .storage import save_bids
-        save_bids(bids)
-        
+        save_bids(apply_bid_form(self._config(), load_bids(), body))
         self.send_response(303)
         self.send_header("Location", "/")
         self.end_headers()
@@ -649,6 +619,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
 def run_server(port: int = 8770) -> None:
     """Run the dashboard server."""
     httpd = ThreadingHTTPServer(("127.0.0.1", port), DashboardHandler)
+    httpd.last_flash = None
     print(f"Bushel Bidder dashboard running at http://localhost:{port}")
     print("Open that link in your browser. Press Ctrl+C to stop. (Localhost only.)")
     try:

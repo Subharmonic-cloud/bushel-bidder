@@ -14,7 +14,9 @@
       "source": "manual",
       "method": "estimate",
       "basis": "0.10",
-      "uncert": null
+      "uncert": null,
+      "scrape_url": "https://www.harvestone.com/",
+      "scrape_pattern": "\\$\\s?([0-9]{1,2}\\.[0-9]{2})"
     },
     {
       "id": "wilton",
@@ -23,7 +25,9 @@
       "source": "manual",
       "method": "estimate",
       "basis": "0.02",
-      "uncert": null
+      "uncert": null,
+      "scrape_url": "https://www.wiltonfarmerselevator.com/",
+      "scrape_pattern": "\\$\\s?([0-9]{1,2}\\.[0-9]{2})"
     },
     {
       "id": "gevo",
@@ -32,7 +36,9 @@
       "source": "manual",
       "method": "estimate",
       "basis": "0.15",
-      "uncert": null
+      "uncert": null,
+      "scrape_url": "https://gevonorthdakota.gevo.com/",
+      "scrape_pattern": "\\$\\s?([0-9]{1,2}\\.[0-9]{2})"
     }
   ],
   "alerts": {
@@ -66,5 +72,10 @@
     "delivery_label": "front-month",
     "cache_minutes": 15,
     "estimate_uncert": "0.10"
+  },
+  "scrape": {
+    "enabled": true,
+    "cache_minutes": 30,
+    "timeout_seconds": 15
   }
 }

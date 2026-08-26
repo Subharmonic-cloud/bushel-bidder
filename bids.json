@@ -1,14 +1,17 @@
 {
   "blue_flint": {
     "bid": "5.25",
-    "updated": "2026-08-19T22:44:41"
+    "updated": "2026-08-19T22:44:41",
+    "source": "manual"
   },
   "wilton": {
-    "bid": "5.2",
-    "updated": "2026-08-19T22:44:41"
+    "bid": "4.62",
+    "updated": "2026-08-25T23:45:32",
+    "source": "manual"
   },
   "gevo": {
-    "bid": "5.3",
-    "updated": "2026-08-19T22:44:41"
+    "bid": "4.75",
+    "updated": "2026-08-25T23:51:40",
+    "source": "manual"
   }
 }

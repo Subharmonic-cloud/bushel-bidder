@@ -45,6 +45,12 @@ class Farm:
         return all([self.acres > 0, self.yield_per_acre > 0, self.cost > 0])
 
 
+class BidSource:
+    """Bid provenance constants."""
+    MANUAL = "manual"
+    SCRAPE = "scrape"
+
+
 @dataclass(frozen=True, slots=True)
 class Buyer:
     """Buyer configuration with bid source and trucking."""
@@ -55,6 +61,8 @@ class Buyer:
     method: str = "manual"  # "manual" or "estimate"
     basis: Decimal = d(0)
     uncert: Optional[Decimal] = None  # per-buyer uncertainty override
+    scrape_url: Optional[str] = None      # public cash-bids page (best effort)
+    scrape_pattern: Optional[str] = None  # regex for a cash price
 
     @property
     def is_estimate(self) -> bool:
@@ -117,11 +125,21 @@ class Config:
 
 
 @dataclass(frozen=True, slots=True)
+class ScrapeStatus:
+    """Last scrape attempt outcome for one buyer."""
+    buyer_id: str
+    last_attempt: datetime  # ISO timestamp of last attempt
+    ok: bool
+    error: Optional[str] = None
+
+
+@dataclass(frozen=True, slots=True)
 class Bid:
     """A single bid entry."""
     buyer_id: str
     gross: Decimal
     updated: datetime
+    source: str = BidSource.MANUAL  # "manual" | "scrape"
 
     @property
     def iso_updated(self) -> str:
@@ -206,6 +224,8 @@ def buyer_to_dict(b: Buyer) -> dict:
         "method": b.method,
         "basis": str(b.basis),
         "uncert": str(b.uncert) if b.uncert is not None else None,
+        "scrape_url": b.scrape_url,
+        "scrape_pattern": b.scrape_pattern,
     }
 
 
@@ -218,6 +238,8 @@ def buyer_from_dict(data: dict) -> Buyer:
         method=data.get("method", "manual"),
         basis=d(data.get("basis", 0)),
         uncert=d(data["uncert"]) if data.get("uncert") else None,
+        scrape_url=data.get("scrape_url") or None,
+        scrape_pattern=data.get("scrape_pattern") or None,
     )
 
 
@@ -310,7 +332,7 @@ def config_from_dict(d: dict) -> Config:
 
 
 def bid_to_dict(b: Bid) -> dict:
-    return {"bid": str(b.gross), "updated": b.iso_updated}
+    return {"bid": str(b.gross), "updated": b.iso_updated, "source": b.source}
 
 
 def bid_from_dict(buyer_id: str, data: dict) -> Bid:
@@ -318,6 +340,24 @@ def bid_from_dict(buyer_id: str, data: dict) -> Bid:
         buyer_id=buyer_id,
         gross=d(data["bid"]),
         updated=datetime.fromisoformat(data["updated"]),
+        source=data.get("source", BidSource.MANUAL),
+    )
+
+
+def scrape_status_to_dict(s: ScrapeStatus) -> dict:
+    return {
+        "last_attempt": s.last_attempt.isoformat(timespec="seconds"),
+        "ok": s.ok,
+        "error": s.error,
+    }
+
+
+def scrape_status_from_dict(buyer_id: str, data: dict) -> ScrapeStatus:
+    return ScrapeStatus(
+        buyer_id=buyer_id,
+        last_attempt=datetime.fromisoformat(data["last_attempt"]),
+        ok=bool(data.get("ok", False)),
+        error=data.get("error"),
     )
 
 
