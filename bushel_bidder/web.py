@@ -483,6 +483,46 @@ def _build_farm_rows(config: Config) -> str:
 </div>"""
 
 
+def _build_alert_rows(config: Config) -> str:
+    a = config.alerts
+    thresh = ",".join(str(t) for t in a.thresholds)
+    # hide passwords/tokens in UI
+    def _masked(v: str) -> str:
+        return "••••" if v else ""
+    return f"""
+<div class="farm-grid">
+  <div class="form-row"><span class="fname">Thresholds % (comma)</span>
+    <input name="alert_thresholds" type="text" value="{thresh}" placeholder="5,10,15">
+  </div>
+  <div class="form-row"><span class="fname">Method</span>
+    <select name="alert_method" style="width:100%;padding:11px;border:1px solid var(--border);border-radius:8px;background:var(--bg)">
+      <option value="desktop" {"selected" if a.method=="desktop" else ""}>Desktop</option>
+      <option value="email" {"selected" if a.method=="email" else ""}>Email</option>
+      <option value="sms" {"selected" if a.method=="sms" else ""}>SMS</option>
+    </select>
+  </div>
+  <div class="form-row"><span class="fname">Cooldown hrs</span>
+    <input name="alert_cooldown" type="number" min="1" value="{a.cooldown_hours}">
+  </div>
+</div>
+<div style="margin-top:12px;padding:0 20px;font-size:0.75rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em">Email (if method=email)</div>
+<div class="farm-grid">
+  <div class="form-row"><span class="fname">SMTP host</span><input name="email_host" type="text" value="{a.email.smtp_host}" placeholder="smtp.gmail.com"></div>
+  <div class="form-row"><span class="fname">SMTP port</span><input name="email_port" type="number" value="{a.email.smtp_port}"></div>
+  <div class="form-row"><span class="fname">Username</span><input name="email_user" type="text" value="{a.email.username}" placeholder="you@gmail.com"></div>
+  <div class="form-row"><span class="fname">Password/app-pw</span><input name="email_pass" type="password" value="" placeholder="{_masked(a.email.password)}"></div>
+  <div class="form-row"><span class="fname">From</span><input name="email_from" type="text" value="{a.email.from_addr}" placeholder="you@gmail.com"></div>
+  <div class="form-row"><span class="fname">To</span><input name="email_to" type="text" value="{a.email.to_addr}" placeholder="you@farm.com"></div>
+</div>
+<div style="margin-top:12px;padding:0 20px;font-size:0.75rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em">SMS via Twilio (if method=sms)</div>
+<div class="farm-grid">
+  <div class="form-row"><span class="fname">Account SID</span><input name="sms_sid" type="text" value="{a.sms.account_sid}" placeholder="AC..."></div>
+  <div class="form-row"><span class="fname">Auth token</span><input name="sms_token" type="password" value="" placeholder="{_masked(a.sms.auth_token)}"></div>
+  <div class="form-row"><span class="fname">From #</span><input name="sms_from" type="text" value="{a.sms.from_num}" placeholder="+1..."></div>
+  <div class="form-row"><span class="fname">To #</span><input name="sms_to" type="text" value="{a.sms.to_num}" placeholder="+1..."></div>
+</div>"""
+
+
 def _build_futures_line(result: ComputeResult, config: Config) -> str:
     if result.futures_price is None:
         return ""
@@ -527,6 +567,7 @@ def render_dashboard(config: Config, bids: dict, statuses: dict | None = None,
     cards_html = _build_cards_html(result.rows, config, statuses)
     form_rows = _build_form_rows(config, bids)
     farm_rows = _build_farm_rows(config)
+    alert_rows = _build_alert_rows(config)
 
     best_net = None
     nets = [r.net for r in result.rows if r.net is not None]
@@ -609,6 +650,17 @@ def render_dashboard(config: Config, bids: dict, statuses: dict | None = None,
       <div class="form-actions">
         <button type="submit" class="btn-save">Save bids</button>
         <div class="form-hint">Manual entries overwrite scraped ones until the next successful refresh.</div>
+      </div>
+    </form>
+  </div>
+  <div class="section-head"><span>Alerts</span> <span class="tooltip"><button type="button" class="info-btn" aria-label="Alerts info">ⓘ</button><span class="tip">Set profit thresholds and how you want to be notified. Test sends a sample.</span></span></div>
+  <div class="form-card">
+    <form method="post" action="/alerts">
+      {alert_rows}
+      <div class="form-actions">
+        <button type="submit" class="btn-save">Save alerts</button>
+        <button type="submit" formaction="/alerts/test" formmethod="post" style="margin-left:8px;padding:11px 16px;min-height:44px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;cursor:pointer;font-weight:600">Send test</button>
+        <div class="form-hint">Thresholds vs breakeven; cooldown avoids spam. Test uses current best net.</div>
       </div>
     </form>
   </div>
@@ -713,6 +765,68 @@ def apply_farm_form(config: Config, form: dict) -> Config:
     return config
 
 
+def apply_alert_form(config: Config, form: dict) -> Config:
+    """Apply posted alert values. Pure; returns new Config (frozen)."""
+    import dataclasses
+    from decimal import Decimal
+
+    a = config.alerts
+    # thresholds: "5,10,15"
+    thresh_raw = form.get("alert_thresholds", [",".join(str(t) for t in a.thresholds)])[0]
+    try:
+        thresh = tuple(sorted(set(int(x.strip()) for x in thresh_raw.split(",") if x.strip())))
+        if not thresh:
+            thresh = a.thresholds
+    except ValueError:
+        thresh = a.thresholds
+    method = form.get("alert_method", [a.method])[0].strip() or a.method
+    if method not in ("desktop", "email", "sms"):
+        method = a.method
+    try:
+        cooldown = int(form.get("alert_cooldown", [str(a.cooldown_hours)])[0])
+        if cooldown < 1:
+            cooldown = a.cooldown_hours
+    except ValueError:
+        cooldown = a.cooldown_hours
+
+    # email
+    ec = a.email
+    email_kwargs = {}
+    for k, fkey in [("smtp_host","email_host"),("smtp_port","email_port"),("username","email_user"),
+                      ("from_addr","email_from"),("to_addr","email_to")]:
+        if fkey in form:
+            v = form[fkey][0].strip()
+            if fkey == "email_port":
+                try:
+                    v = int(v) if v else ec.smtp_port
+                    email_kwargs[k] = v
+                except ValueError:
+                    pass
+            elif v:
+                email_kwargs[k] = v
+    # password only if provided (not placeholder)
+    if "email_pass" in form and form["email_pass"][0]:
+        email_kwargs["password"] = form["email_pass"][0]
+
+    # sms
+    sc = a.sms
+    sms_kwargs = {}
+    for k, fkey in [("account_sid","sms_sid"),("auth_token","sms_token"),("from_num","sms_from"),("to_num","sms_to")]:
+        if fkey in form:
+            v = form[fkey][0].strip()
+            if v:
+                # skip placeholder bullets
+                if "••••" in v:
+                    continue
+                sms_kwargs[k] = v
+
+    new_email = dataclasses.replace(ec, **email_kwargs) if email_kwargs else ec
+    new_sms = dataclasses.replace(sc, **sms_kwargs) if sms_kwargs else sc
+    new_alerts = dataclasses.replace(a, thresholds=thresh, method=method, cooldown_hours=cooldown,
+                                     email=new_email, sms=new_sms)
+    return dataclasses.replace(config, alerts=new_alerts)
+
+
 # --- HTTP Handler ---
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -773,6 +887,52 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     pass
                 try:
                     self.server.last_flash = "Farm saved ✓"
+                except Exception:
+                    pass
+                self.send_response(303)
+                self.send_header("Location", "/")
+                self.end_headers()
+                return
+            if self.path.startswith("/alerts"):
+                if self.path.startswith("/alerts/test"):
+                    # send test alert via configured method
+                    try:
+                        from .storage import load_bids
+                        from .compute import compute
+                        from .alerts import deliver
+                        from datetime import datetime as _dt
+                        cfg = self._config()
+                        result = compute(cfg, load_bids())
+                        # pick best row or first with bid
+                        msg = None
+                        if result.rows and result.breakeven:
+                            best = max((r for r in result.rows if r.has_bid), default=None, key=lambda r: r.net or 0)
+                            if best:
+                                msg = f"TEST — {best.buyer.name}: net {best.net} vs breakeven {result.breakeven} (method={cfg.alerts.method})"
+                        if not msg:
+                            msg = f"TEST — Bushel Bidder alert test via {cfg.alerts.method}"
+                        from .models import AlertState
+                        deliver(msg, cfg, _dt.now(), AlertState())
+                        flash = f"Test sent via {cfg.alerts.method} ✓"
+                    except Exception as e:
+                        flash = f"Test failed: {e}"
+                    try:
+                        self.server.last_flash = flash
+                    except Exception:
+                        pass
+                    self.send_response(303)
+                    self.send_header("Location", "/")
+                    self.end_headers()
+                    return
+                # save alert settings
+                cfg = apply_alert_form(self._config(), body)
+                from .storage import save_config
+                try:
+                    save_config(cfg)
+                except Exception:
+                    pass
+                try:
+                    self.server.last_flash = "Alerts saved ✓"
                 except Exception:
                     pass
                 self.send_response(303)
