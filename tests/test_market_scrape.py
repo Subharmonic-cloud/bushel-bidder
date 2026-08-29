@@ -13,6 +13,7 @@ from bushel_bidder.models import (
 )
 from bushel_bidder.market import (
     ScrapeOutcome, scrape_buyer, bid_status, _extract_price, _looks_blocked,
+    _extract_harvestone_bid,
 )
 
 
@@ -157,3 +158,56 @@ def test_status_manual_fallback():
 
 def test_status_none():
     assert bid_status(None, None, stale_hours=24) == "none"
+
+
+# --- Harvestone cash-bids widget extractor ---
+
+HARV_HTML = """
+<div class='cbCommodity'><h3 class='fcControls'># 2 YELLOW CORN</h3>
+<ul class='sevenColumnsBigFirst fcControlsSubHdr'>
+ <li class='c1'>Delivery</li><li class='c2'>Bid</li><li class='c3'>Basis</li></ul>
+<ul class='sevenColumnsBigFirst fcControls1'>
+ <li class='c1'><span class='cashBidsColumnOne'>July</span></li>
+ <li class='c2'><span>4.20</span></li><li class='c3'>-0.55</li></ul>
+<ul class='sevenColumnsBigFirst fcControls2'>
+ <li class='c1'><span class='cashBidsColumnOne'>August</span><img src='chart.png'></li>
+ <li class='c2'><span>4.45</span></li><li class='c3'>-0.50</li></ul>
+<ul class='sevenColumnsBigFirst fcControls3'>
+ <li class='c1'><span class='cashBidsColumnOne'>September</span></li>
+ <li class='c2'><span>4.60</span></li><li class='c3'>-0.50</li></ul>
+"""
+
+
+class _FixedAug(datetime):
+    @classmethod
+    def now(cls):
+        return cls(2026, 8, 15)
+
+
+class _FixedDec(datetime):
+    @classmethod
+    def now(cls):
+        return cls(2026, 12, 1)
+
+
+def test_harvestone_prefers_current_month(monkeypatch):
+    monkeypatch.setattr("bushel_bidder.market.datetime", _FixedAug)
+    assert _extract_harvestone_bid(HARV_HTML) == Decimal("4.45")
+
+
+def test_harvestone_falls_back_to_first_row_when_month_absent(monkeypatch):
+    monkeypatch.setattr("bushel_bidder.market.datetime", _FixedDec)
+    assert _extract_harvestone_bid(HARV_HTML) == Decimal("4.20")
+
+
+def test_harvestone_no_bid_returns_none():
+    assert _extract_harvestone_bid("<html><body>nothing here</body></html>") is None
+
+
+def test_harvestone_via_scrape_buyer(monkeypatch):
+    monkeypatch.setattr("bushel_bidder.market.datetime", _FixedAug)
+    monkeypatch.setattr(market, "_fetch_url", lambda url, timeout=15: HARV_HTML)
+    buyer = make_buyer(extractor="harvestone")
+    outcome = scrape_buyer(buyer)
+    assert outcome.gross == Decimal("4.45")
+    assert outcome.error is None and not outcome.blocked

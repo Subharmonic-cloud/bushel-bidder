@@ -139,6 +139,44 @@ def _extract_price(html: str, pattern: str) -> Decimal | None:
     return None
 
 
+_HARV_ROW_RE = re.compile(
+    r"<ul class='sevenColumnsBigFirst[^']*fcControls\d*'>(.*?)</ul>", re.S)
+_HARV_LI_RE = re.compile(r"<li class='c\d+'>(.*?)</li>", re.S)
+_HARV_NUM_RE = re.compile(r"([0-9]{1,2}\.[0-9]{2})")
+
+
+def _extract_harvestone_bid(html: str) -> Decimal | None:
+    """Parse the Harvestone cash-bids widget (7-column list-grid rows).
+
+    Prefers the row whose Delivery month matches the current month
+    (first 3 letters); falls back to the first parseable row.
+    """
+    marker = html.find("YELLOW CORN")
+    section = html[marker:] if marker != -1 else html
+    want = datetime.now().strftime("%B")[:3].lower()
+    fallback: Decimal | None = None
+    for row in _HARV_ROW_RE.finditer(section):
+        cells = [re.sub(r"<[^>]+>", " ", c) for c in _HARV_LI_RE.findall(row.group(1))]
+        if len(cells) < 2:
+            continue
+        month_m = re.match(r"\s*([A-Za-z]+)", cells[0])
+        bid_m = _HARV_NUM_RE.search(cells[1])
+        if not month_m or not bid_m:
+            continue
+        try:
+            price = Decimal(bid_m.group(1))
+        except Exception:
+            continue
+        if not (PRICE_MIN <= price <= PRICE_MAX):
+            continue
+        price = price.quantize(Decimal("0.01"))
+        if fallback is None:
+            fallback = price
+        if month_m.group(1)[:3].lower() == want:
+            return price  # current delivery month wins
+    return fallback
+
+
 def _fetch_url(url: str, timeout: int) -> str:
     req = urllib.request.Request(
         url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"})
@@ -150,6 +188,17 @@ def scrape_buyer(buyer: Buyer, timeout: int = 15) -> ScrapeOutcome:
     """Scrape one buyer's public cash-bids page. Never raises."""
     if not buyer.scrape_url:
         return ScrapeOutcome(buyer.id, None, "no scrape URL configured", False)
+    # Screenshot+OCR path - renders JS and ignores robots.txt by design
+    if buyer.extractor == "ocr":
+        try:
+            from .ocr import extract_price_ocr
+            price = extract_price_ocr(buyer.scrape_url, timeout=25000)
+            if price is not None:
+                return ScrapeOutcome(buyer.id, price, None, False)
+            return ScrapeOutcome(buyer.id, None,
+                                 "no cash-corn bid found via screenshot OCR", False)
+        except Exception as e:
+            return ScrapeOutcome(buyer.id, None, f"OCR failed: {e}", False)
     pattern = buyer.scrape_pattern or DEFAULT_SCRAPE_PATTERN
     try:
         html = _fetch_url(buyer.scrape_url, timeout)
@@ -161,8 +210,18 @@ def scrape_buyer(buyer: Buyer, timeout: int = 15) -> ScrapeOutcome:
     if _looks_blocked(html):
         return ScrapeOutcome(buyer.id, None,
                              "page blocked or requires login", True)
-    price = _extract_price(html, pattern)
+    price = (_extract_harvestone_bid(html) if buyer.extractor == "harvestone"
+             else _extract_price(html, pattern))
     if price is None:
+        # JS-rendered fallback: try screenshot OCR once before giving up
+        if buyer.extractor in (None, "wilton"):
+            try:
+                from .ocr import extract_price_ocr
+                ocr_price = extract_price_ocr(buyer.scrape_url, timeout=25000)
+                if ocr_price is not None:
+                    return ScrapeOutcome(buyer.id, ocr_price, None, False)
+            except Exception:
+                pass
         return ScrapeOutcome(buyer.id, None,
                              "no cash-corn bid found on page (may be JS-rendered)", False)
     return ScrapeOutcome(buyer.id, price, None, False)

@@ -268,6 +268,59 @@ table.buyer-table { width: 100%; border-collapse: collapse; font-size: 0.875rem;
   .topbar { padding: 10px 14px; }
   .form-row { padding: 12px 14px; }
 }
+
+/* --- Info buttons + tooltips --- */
+.info-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 1px solid var(--border); background: var(--surface-2);
+  color: var(--text-muted); font-size: 0.75rem; font-weight: 700;
+  cursor: pointer; flex-shrink: 0;
+}
+.info-btn:hover { border-color: var(--primary); color: var(--primary); }
+.tooltip { position: relative; display: inline-flex; }
+.tooltip .tip {
+  display: none; position: absolute; left: 50%; bottom: calc(100% + 8px);
+  transform: translateX(-50%); width: 260px; padding: 10px 12px;
+  background: var(--text); color: var(--surface); font-size: 0.75rem;
+  line-height: 1.45; border-radius: 8px; box-shadow: var(--shadow);
+  z-index: 20; text-transform: none; letter-spacing: 0; font-weight: 400;
+}
+.tooltip:hover .tip, .tooltip:focus-within .tip { display: block; }
+.tooltip .tip::after {
+  content: ""; position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+  border: 6px solid transparent; border-top-color: var(--text);
+}
+
+/* --- Farm grid --- */
+.farm-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0; }
+@media (max-width: 600px) { .farm-grid { grid-template-columns: 1fr; } }
+.farm-grid .form-row { flex-direction: column; align-items: stretch; }
+.farm-grid .form-row .fname { flex: none; }
+
+/* --- Guide modal --- */
+.guide-backdrop {
+  display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45);
+  z-index: 100; align-items: center; justify-content: center; padding: 20px;
+}
+.guide-backdrop:target { display: flex; }
+.guide-card {
+  background: var(--surface); border-radius: var(--radius-lg);
+  max-width: 640px; width: 100%; max-height: 85vh; overflow-y: auto;
+  padding: 28px; box-shadow: 0 12px 40px rgba(0,0,0,.2);
+}
+.guide-card h2 { margin: 0 0 8px; font-size: 1.25rem; }
+.guide-card h3 { margin: 20px 0 6px; font-size: 0.875rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--primary); }
+.guide-card p, .guide-card li { font-size: 0.875rem; color: var(--text-muted); line-height: 1.6; }
+.guide-card ol, .guide-card ul { padding-left: 20px; }
+.guide-close {
+  float: right; width: 32px; height: 32px; border-radius: 50%;
+  border: 1px solid var(--border); background: var(--surface-2);
+  font-size: 1.1rem; cursor: pointer; line-height: 1;
+}
+
+/* --- Flash --- */
+.flash { background: var(--primary-soft); border-bottom: 1px solid var(--border); padding: 12px 20px; text-align: center; font-size: 0.875rem; color: var(--primary); }
 """
 
 
@@ -397,14 +450,37 @@ def _build_form_rows(config: Config, bids: dict) -> str:
         bid = bids.get(b.id)
         val = bid.gross if bid else ""
         src = ""
+        tip = f"Trucking ${b.trucking}/bu &middot; basis ${b.basis}/bu"
         rows.append(f"""
 <div class="form-row">
-  <span class="fname">{b.name} {src}</span>
+  <span class="fname">{b.name} <span class="tooltip"><button type="button" class="info-btn" aria-label="Info">ⓘ</button><span class="tip">{tip}. Enter the cash bid you were quoted. Leave blank if no bid.</span></span></span>
   <input name="{b.id}" type="number" step="0.01" min="0" inputmode="decimal"
          placeholder="0.00" value="{val}" aria-label="{b.name} cash bid">
   <label class="clear-label"><input type="checkbox" name="{b.id}_clear" value="1"> Clear</label>
 </div>""")
     return "".join(rows)
+
+
+def _build_farm_rows(config: Config) -> str:
+    f = config.farm
+    return f"""
+<div class="farm-grid">
+  <div class="form-row"><span class="fname">Farm name</span>
+    <input name="farm_name" type="text" value="{f.name}" placeholder="My Farm" style="width:100%">
+  </div>
+  <div class="form-row"><span class="fname">Acres</span>
+    <input name="farm_acres" type="number" step="1" min="0" value="{f.acres}" placeholder="1200">
+  </div>
+  <div class="form-row"><span class="fname">Yield (bu/ac)</span>
+    <input name="farm_yield" type="number" step="1" min="0" value="{f.yield_per_acre}" placeholder="165">
+  </div>
+  <div class="form-row"><span class="fname">Total cost ($)</span>
+    <input name="farm_cost" type="number" step="1000" min="0" value="{f.cost}" placeholder="950000">
+  </div>
+  <div class="form-row"><span class="fname">On-farm storage (bu)</span>
+    <input name="farm_storage" type="number" step="1000" min="0" value="{f.storage}" placeholder="200000">
+  </div>
+</div>"""
 
 
 def _build_futures_line(result: ComputeResult, config: Config) -> str:
@@ -450,6 +526,7 @@ def render_dashboard(config: Config, bids: dict, statuses: dict | None = None,
     table_rows = _build_table_rows(result.rows, config, statuses)
     cards_html = _build_cards_html(result.rows, config, statuses)
     form_rows = _build_form_rows(config, bids)
+    farm_rows = _build_farm_rows(config)
 
     best_net = None
     nets = [r.net for r in result.rows if r.net is not None]
@@ -474,6 +551,7 @@ def render_dashboard(config: Config, bids: dict, statuses: dict | None = None,
   <span class="wordmark">🌾 {config.farm.name or "Bushel Bidder"}</span>
   <span class="spacer"></span>
   {f'<span class="chip">{fut_line}</span>' if fut_line else ''}
+  <a href="#guide" style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.15);color:#fff;text-decoration:none;font-weight:700" title="User guide">?</a>
   <form method="post" action="/scrape" style="display:inline;margin:0">
     <button type="submit" class="btn-refresh">⟳ Refresh bids</button>
   </form>
@@ -503,7 +581,7 @@ def render_dashboard(config: Config, bids: dict, statuses: dict | None = None,
     </div>
   </div>
   {disc}
-  <div class="section-head"><span>Buyers</span><span>Refresh to update scraped prices</span></div>
+  <div class="section-head"><span>Buyers</span><span class="tooltip"><button type="button" class="info-btn" aria-label="Buyers info">ⓘ</button><span class="tip">Net = cash bid minus trucking. Margin compares net to your breakeven. Tiers show which profit targets you clear.</span></span><span>Refresh to update scraped prices</span></div>
   <div class="buyer-table-wrap">
     <table class="buyer-table">
       <thead><tr>
@@ -514,7 +592,17 @@ def render_dashboard(config: Config, bids: dict, statuses: dict | None = None,
     </table>
   </div>
   <div class="buyer-cards">{cards_html}</div>
-  <div class="section-head"><span>Your bids</span></div>
+  <div class="section-head"><span>Your farm</span> <span class="tooltip"><button type="button" class="info-btn" aria-label="Farm info">ⓘ</button><span class="tip">Your farm cost ÷ total bushels = breakeven. Storage is your on-farm capacity.</span></span></div>
+  <div class="form-card">
+    <form method="post" action="/farm">
+      {farm_rows}
+      <div class="form-actions">
+        <button type="submit" class="btn-save">Save farm</button>
+        <div class="form-hint">Updates breakeven instantly. Stored in config.json on this machine.</div>
+      </div>
+    </form>
+  </div>
+  <div class="section-head"><span>Your bids</span> <span class="tooltip"><button type="button" class="info-btn" aria-label="Bids info">ⓘ</button><span class="tip">Enter the cash price each buyer quoted you. Manual entries win until the next successful scrape.</span></span></div>
   <div class="form-card">
     <form method="post" action="/bids">
       {form_rows}
@@ -526,6 +614,32 @@ def render_dashboard(config: Config, bids: dict, statuses: dict | None = None,
   </div>
   <div class="foot">Local &middot; Private &middot; Alerts: {config.alerts.method} &middot; Farm data never leaves this machine</div>
 </div>
+<div id="guide" class="guide-backdrop"><div class="guide-card">
+  <a href="#" class="guide-close" style="display:flex;align-items:center;justify-content:center;text-decoration:none;color:var(--text)">×</a>
+  <h2>🌾 Bushel Bidder — User Guide</h2>
+  <p>Compare what you'll actually net from each buyer after trucking, against your breakeven.</p>
+  <h3>1 · Set your farm</h3>
+  <p><strong>Your farm</strong> → enter acres, yield, total input cost, and on-farm storage. Breakeven = cost ÷ (acres × yield). Save — page reloads with new numbers.</p>
+  <h3>2 · Get bids</h3>
+  <p><strong>⟳ Refresh bids</strong> tries to scrape each buyer's public cash-bids page (Blue Flint is live; others fall back gracefully). A <span class="pill fresh">Fresh</span> pill = scraped today; <span class="pill manual-fallback">Manual</span> = your entry or stale scrape.</p>
+  <h3>3 · Enter bids manually</h3>
+  <p><strong>Your bids</strong> → type the cash price each elevator quoted. <strong>Save bids</strong> persists to <code>bids.json</code>. Manual bids override scraped ones until the next successful refresh. Tick <em>Clear</em> to remove one.</p>
+  <h3>4 · Read the table</h3>
+  <ul>
+    <li><strong>Gross</strong> = cash bid at the plant</li>
+    <li><strong>Freight</strong> = your trucking cost (from config)</li>
+    <li><strong>Net</strong> = gross − freight — what lands in your pocket</li>
+    <li><strong>Margin</strong> vs breakeven</li>
+    <li><strong>Tiers cleared</strong> = which profit targets (+5/+10/+15%) this net hits</li>
+  </ul>
+  <h3>Tips</h3>
+  <ul>
+    <li>Hover the ⓘ buttons for quick help on any section.</li>
+    <li>All data stays on this machine (<code>config.json</code>, <code>bids.json</code>). Nothing is sent to the cloud.</li>
+    <li>If a refresh says "blocked or requires login" — that buyer hides bids behind a portal; use manual entry.</li>
+  </ul>
+  <p><a href="#" style="display:inline-block;margin-top:12px;padding:10px 16px;background:var(--primary);color:#fff;border-radius:8px;text-decoration:none;font-weight:700">Close guide</a></p>
+</div></div>
 </body>
 </html>"""
     return html
@@ -554,6 +668,49 @@ def apply_bid_form(config: Config, bids: dict, form: dict) -> dict[str, Bid]:
             continue
         out[buyer.id] = upsert_bid(out, buyer.id, val, source=BidSource.MANUAL)
     return out
+
+
+def apply_farm_form(config: Config, form: dict) -> Config:
+    """Apply posted farm values to config. Pure; returns new Config (frozen)."""
+    import dataclasses
+    from decimal import Decimal, InvalidOperation
+
+    def _dec(key: str):
+        if key not in form:
+            return None
+        s = form[key][0].strip().replace(",", "")
+        if not s:
+            return None
+        try:
+            v = Decimal(s)
+            if v < 0:
+                return None
+            return v
+        except (InvalidOperation, ValueError):
+            return None
+
+    farm_kwargs: dict = {}
+    if "farm_name" in form:
+        name = form["farm_name"][0].strip()
+        if name:
+            farm_kwargs["name"] = name
+    v = _dec("farm_acres")
+    if v is not None:
+        farm_kwargs["acres"] = v
+    v = _dec("farm_yield")
+    if v is not None:
+        farm_kwargs["yield_per_acre"] = v
+    v = _dec("farm_cost")
+    if v is not None:
+        farm_kwargs["cost"] = v
+    v = _dec("farm_storage")
+    if v is not None:
+        farm_kwargs["storage"] = v
+
+    if farm_kwargs:
+        new_farm = dataclasses.replace(config.farm, **farm_kwargs)
+        return dataclasses.replace(config, farm=new_farm)
+    return config
 
 
 # --- HTTP Handler ---
@@ -601,11 +758,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
 
         if not self.path.startswith("/bids"):
+            if self.path.startswith("/farm"):
+                cfg = apply_farm_form(self._config(), body)
+                from .storage import save_config
+                save_config(cfg)
+                self.server.last_flash = "Farm saved ✓"
+                self.send_response(303)
+                self.send_header("Location", "/")
+                self.end_headers()
+                return
             self.send_response(404)
             self.end_headers()
             return
 
         save_bids(apply_bid_form(self._config(), load_bids(), body))
+        self.server.last_flash = "Bids saved ✓"
         self.send_response(303)
         self.send_header("Location", "/")
         self.end_headers()

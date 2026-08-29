@@ -23,6 +23,12 @@ classifiers = [
     "Topic :: Office/Business :: Financial",
 ]
 
+dependencies = [
+    "playwright>=1.40",
+    "pillow>=10.0",
+    "pytesseract>=0.3.10",
+]
+
 [project.scripts]
 bushel-bidder = "bushel_bidder.__main__:main"
 

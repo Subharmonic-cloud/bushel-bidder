@@ -63,6 +63,7 @@ class Buyer:
     uncert: Optional[Decimal] = None  # per-buyer uncertainty override
     scrape_url: Optional[str] = None      # public cash-bids page (best effort)
     scrape_pattern: Optional[str] = None  # regex for a cash price
+    extractor: Optional[str] = None       # site-specific parser, e.g. "harvestone"
 
     @property
     def is_estimate(self) -> bool:
@@ -226,6 +227,7 @@ def buyer_to_dict(b: Buyer) -> dict:
         "uncert": str(b.uncert) if b.uncert is not None else None,
         "scrape_url": b.scrape_url,
         "scrape_pattern": b.scrape_pattern,
+        "extractor": b.extractor,
     }
 
 
@@ -240,6 +242,7 @@ def buyer_from_dict(data: dict) -> Buyer:
         uncert=d(data["uncert"]) if data.get("uncert") else None,
         scrape_url=data.get("scrape_url") or None,
         scrape_pattern=data.get("scrape_pattern") or None,
+        extractor=data.get("extractor") or None,
     )
 
 
