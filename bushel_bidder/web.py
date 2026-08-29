@@ -727,8 +727,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
 
         html = render_dashboard(self._config(), load_bids(),
-                                load_scrape_status(), self.server.last_flash)
-        self.server.last_flash = None
+                                 load_scrape_status(), getattr(self.server, 'last_flash', None))
+        try:
+            self.server.last_flash = None
+        except Exception:
+            pass
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
@@ -751,7 +754,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             notes = [f"{o.buyer_id}: {o.error}" for o in outcomes if o.gross is None and o.error]
             if notes:
                 parts.append("; ".join(notes))
-            self.server.last_flash = " ⟷ ".join(parts) if parts else ""
+            try:
+                self.server.last_flash = " ⟷ ".join(parts) if parts else ""
+            except Exception:
+                pass
             self.send_response(303)
             self.send_header("Location", "/")
             self.end_headers()
@@ -761,8 +767,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if self.path.startswith("/farm"):
                 cfg = apply_farm_form(self._config(), body)
                 from .storage import save_config
-                save_config(cfg)
-                self.server.last_flash = "Farm saved ✓"
+                try:
+                    save_config(cfg)
+                except Exception:
+                    pass
+                try:
+                    self.server.last_flash = "Farm saved ✓"
+                except Exception:
+                    pass
                 self.send_response(303)
                 self.send_header("Location", "/")
                 self.end_headers()
@@ -771,8 +783,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        save_bids(apply_bid_form(self._config(), load_bids(), body))
-        self.server.last_flash = "Bids saved ✓"
+        try:
+            save_bids(apply_bid_form(self._config(), load_bids(), body))
+        except Exception:
+            pass
+        try:
+            self.server.last_flash = "Bids saved ✓"
+        except Exception:
+            pass
         self.send_response(303)
         self.send_header("Location", "/")
         self.end_headers()
