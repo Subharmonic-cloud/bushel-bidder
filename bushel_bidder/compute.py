@@ -68,9 +68,13 @@ def compute_rows(
             uncert=uncert,
         )
 
+        # Fuel freight: $/mile × miles ÷ 1000 bu/load → $/bu, fallback to trucking
+        eff_trucking = buyer.trucking
+        if buyer.miles > 0:
+            eff_trucking = (buyer.miles * farm.freight_per_mile / Decimal("1000")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         # Compute margins if we have a bid and breakeven
         if gross is not None and breakeven is not None:
-            net = (gross - buyer.trucking).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            net = (gross - eff_trucking).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             margin = (net - breakeven).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             margin_pct = dpct((margin / breakeven) * 100) if breakeven > 0 else Decimal("0")
 

@@ -365,7 +365,7 @@ def _pill(status: str) -> str:
 
 def _tier_chips(thresholds, cleared) -> str:
     return "".join(
-        f'<span class="tier {"on" if t in cleared else ""}">+{t}%</span>'
+        f'<a href="#alerts" class="tier {"on" if t in cleared else ""}" style="text-decoration:none;cursor:pointer" title="Click to edit thresholds">+{t}%</a>'
         for t in thresholds
     )
 
@@ -449,13 +449,14 @@ def _build_form_rows(config: Config, bids: dict) -> str:
     for b in config.buyers:
         bid = bids.get(b.id)
         val = bid.gross if bid else ""
-        src = ""
-        tip = f"Trucking ${b.trucking}/bu &middot; basis ${b.basis}/bu"
+        eff = (b.miles * config.farm.freight_per_mile / __import__('decimal').Decimal("1000")).quantize(__import__('decimal').Decimal("0.01")) if b.miles > 0 else b.trucking
+        tip = f"Trucking ${eff}/bu &middot; basis ${b.basis}/bu ({b.miles}mi × ${config.farm.freight_per_mile}/mi)"
         rows.append(f"""
 <div class="form-row">
   <span class="fname">{b.name} <span class="tooltip"><button type="button" class="info-btn" aria-label="Info">ⓘ</button><span class="tip">{tip}. Enter the cash bid you were quoted. Leave blank if no bid.</span></span></span>
   <input name="{b.id}" type="number" step="0.01" min="0" inputmode="decimal"
          placeholder="0.00" value="{val}" aria-label="{b.name} cash bid">
+  <input name="{b.id}_miles" type="number" step="1" min="0" placeholder="mi" value="{b.miles if b.miles else ''}" style="width:80px" aria-label="{b.name} miles">
   <label class="clear-label"><input type="checkbox" name="{b.id}_clear" value="1"> Clear</label>
 </div>""")
     return "".join(rows)
@@ -479,6 +480,9 @@ def _build_farm_rows(config: Config) -> str:
   </div>
   <div class="form-row"><span class="fname">On-farm storage (bu)</span>
     <input name="farm_storage" type="number" step="1000" min="0" value="{f.storage}" placeholder="200000">
+  </div>
+  <div class="form-row"><span class="fname">Fuel freight $/mile <span class="tooltip"><button type="button" class="info-btn" aria-label="Freight info">ⓘ</button><span class="tip">Trucking $/bu = miles × $/mile ÷ 1000 bu/load. Default $2.05.</span></span></span>
+    <input name="farm_freight" type="number" step="0.01" min="0" value="{f.freight_per_mile}" placeholder="2.05">
   </div>
 </div>"""
 
@@ -653,7 +657,7 @@ def render_dashboard(config: Config, bids: dict, statuses: dict | None = None,
       </div>
     </form>
   </div>
-  <div class="section-head"><span>Alerts</span> <span class="tooltip"><button type="button" class="info-btn" aria-label="Alerts info">ⓘ</button><span class="tip">Set profit thresholds and how you want to be notified. Test sends a sample.</span></span></div>
+  <div class="section-head" id="alerts"><span>Alerts</span> <span class="tooltip"><button type="button" class="info-btn" aria-label="Alerts info">ⓘ</button><span class="tip">Set profit thresholds and how you want to be notified. Test sends a sample.</span></span></div>
   <div class="form-card">
     <form method="post" action="/alerts">
       {alert_rows}
@@ -758,6 +762,9 @@ def apply_farm_form(config: Config, form: dict) -> Config:
     v = _dec("farm_storage")
     if v is not None:
         farm_kwargs["storage"] = v
+    v = _dec("farm_freight")
+    if v is not None:
+        farm_kwargs["freight_per_mile"] = v
 
     if farm_kwargs:
         new_farm = dataclasses.replace(config.farm, **farm_kwargs)
@@ -945,6 +952,35 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
         try:
             save_bids(apply_bid_form(self._config(), load_bids(), body))
+        except Exception:
+            pass
+        # handle miles per buyer (freight calc)
+        try:
+            import dataclasses
+            from decimal import Decimal as _D
+            cfg = self._config()
+            new_buyers = []
+            updated = False
+            for buyer in cfg.buyers:
+                k = f"{buyer.id}_miles"
+                if k in body:
+                    s = body[k][0].strip()
+                    try:
+                        nv = _D(s) if s else _D("0")
+                        if nv < 0:
+                            nv = buyer.miles
+                    except Exception:
+                        nv = buyer.miles
+                    if nv != buyer.miles:
+                        new_buyers.append(dataclasses.replace(buyer, miles=nv))
+                        updated = True
+                    else:
+                        new_buyers.append(buyer)
+                else:
+                    new_buyers.append(buyer)
+            if updated:
+                from .storage import save_config
+                save_config(dataclasses.replace(cfg, buyers=tuple(new_buyers)))
         except Exception:
             pass
         try:

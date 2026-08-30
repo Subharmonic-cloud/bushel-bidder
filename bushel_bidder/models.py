@@ -30,6 +30,7 @@ class Farm:
     yield_per_acre: Decimal = d(0)
     storage: Decimal = d(0)
     cost: Decimal = d(0)
+    freight_per_mile: Decimal = d("2.05")
 
     @property
     def bushels(self) -> Decimal:
@@ -64,6 +65,7 @@ class Buyer:
     scrape_url: Optional[str] = None      # public cash-bids page (best effort)
     scrape_pattern: Optional[str] = None  # regex for a cash price
     extractor: Optional[str] = None       # site-specific parser, e.g. "harvestone"
+    miles: Decimal = d(0)                 # distance to buyer, for freight calc
 
     @property
     def is_estimate(self) -> bool:
@@ -203,6 +205,7 @@ def farm_to_dict(f: Farm) -> dict:
         "yield": str(f.yield_per_acre),
         "storage": str(f.storage),
         "cost": str(f.cost),
+        "freight_per_mile": str(f.freight_per_mile),
     }
 
 
@@ -213,6 +216,7 @@ def farm_from_dict(data: dict) -> Farm:
         yield_per_acre=d(data.get("yield", 0)),
         storage=d(data.get("storage", 0)),
         cost=d(data.get("cost", 0)),
+        freight_per_mile=d(data.get("freight_per_mile", "2.05")),
     )
 
 
@@ -228,6 +232,7 @@ def buyer_to_dict(b: Buyer) -> dict:
         "scrape_url": b.scrape_url,
         "scrape_pattern": b.scrape_pattern,
         "extractor": b.extractor,
+        "miles": str(b.miles),
     }
 
 
@@ -243,6 +248,7 @@ def buyer_from_dict(data: dict) -> Buyer:
         scrape_url=data.get("scrape_url") or None,
         scrape_pattern=data.get("scrape_pattern") or None,
         extractor=data.get("extractor") or None,
+        miles=d(data.get("miles", 0)),
     )
 
 

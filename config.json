@@ -1,10 +1,11 @@
 {
   "farm": {
     "name": "Example Corn Farm",
-    "acres": "1200",
-    "yield": "165",
-    "storage": "200000",
-    "cost": "950000"
+    "acres": "1200.00",
+    "yield": "165.00",
+    "storage": "200000.00",
+    "cost": "950000.00",
+    "freight_per_mile": "2.05"
   },
   "buyers": [
     {
@@ -17,7 +18,8 @@
       "uncert": null,
       "scrape_url": "https://harvestonelcp.com/cashbidssingle-2471?embed=y",
       "scrape_pattern": "\\$\\s?([0-9]{1,2}\\.[0-9]{2})",
-      "extractor": "harvestone"
+      "extractor": "harvestone",
+      "miles": "45"
     },
     {
       "id": "wilton",
@@ -29,7 +31,8 @@
       "uncert": null,
       "scrape_url": "https://www.wiltonfarmerselevator.com/index.cfm?show=11&mid=5&theLocation=1&cmid=28&layout=19",
       "scrape_pattern": "\\$\\s?([0-9]{1,2}\\.[0-9]{2})",
-      "extractor": "wilton"
+      "extractor": "wilton",
+      "miles": "22"
     },
     {
       "id": "gevo",
@@ -41,7 +44,8 @@
       "uncert": null,
       "scrape_url": "https://gevonorthdakota.gevo.com/cash-bids",
       "scrape_pattern": "\\$\\s?([0-9]{1,2}\\.[0-9]{2})",
-      "extractor": "ocr"
+      "extractor": "ocr",
+      "miles": "38"
     }
   ],
   "alerts": {
