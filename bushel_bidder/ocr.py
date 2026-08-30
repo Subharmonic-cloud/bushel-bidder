@@ -63,6 +63,9 @@ def _ocr_image(path: str) -> str:
 
 def screenshot_text(url: str, timeout: int = 15000) -> str:
     """Render url with Playwright, return OCR text. Empty string on failure."""
+    # On Vercel, skip heavy OCR (no browsers, 10s limit)
+    if os.environ.get("VERCEL"):
+        return ""
     # timeout is ms; normalize if caller passed seconds
     if timeout < 1000:
         timeout = timeout * 1000

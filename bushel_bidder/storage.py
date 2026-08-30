@@ -39,27 +39,56 @@ DEFAULT_BUYERS = (
 
 
 def _atomic_write(path: Path, data: str) -> None:
-    """Write file atomically using temp file + rename."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode="w",
-        dir=path.parent,
-        prefix=f".{path.name}.tmp.",
-        delete=False,
-        encoding="utf-8",
-    ) as tf:
-        tf.write(data)
-        tmp_path = Path(tf.name)
+    """Write file atomically using temp file + rename. Falls back to /tmp on Vercel read-only."""
+    # On Vercel, /var/task is read-only — use /tmp instead
+    write_path = path
+    write_dir = path.parent
+    if os.environ.get("VERCEL") or not os.access(write_dir, os.W_OK):
+        # try /tmp fallback
+        try:
+            write_dir = Path(tempfile.gettempdir())
+            write_path = write_dir / path.name
+        except Exception:
+            pass
     try:
-        os.replace(tmp_path, path)
+        write_dir.mkdir(parents=True, exist_ok=True)
     except Exception:
-        tmp_path.unlink(missing_ok=True)
+        # ultimate fallback to /tmp
+        write_dir = Path(tempfile.gettempdir())
+        write_path = write_dir / path.name
+        write_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            dir=write_dir,
+            prefix=f".{path.name}.tmp.",
+            delete=False,
+            encoding="utf-8",
+        ) as tf:
+            tf.write(data)
+            tmp_path = Path(tf.name)
+        try:
+            os.replace(tmp_path, write_path)
+            if write_path != path:
+                try:
+                    os.replace(write_path, path)
+                except Exception:
+                    pass
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+    except Exception:
         raise
 
 
 def _load_json(path: Path, default_factory: Callable[[], T]) -> T:
+    # On Vercel, check /tmp fallback first if original missing
     if not path.exists():
-        return default_factory()
+        alt = Path(tempfile.gettempdir()) / path.name
+        if alt.exists():
+            path = alt
+        else:
+            return default_factory()
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:

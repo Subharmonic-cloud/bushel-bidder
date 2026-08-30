@@ -376,13 +376,20 @@ def _buyer_data(row, config: Config, status: str) -> dict:
     gross = _money(row.gross)
     if row.has_bid and row.uncert > 0:
         gross += f" ±{_money(row.uncert)}"
+    # freight with mileage tooltip
+    from decimal import Decimal as _D
+    if row.buyer.miles > 0:
+        eff = (row.buyer.miles * config.farm.freight_per_mile / _D("1000")).quantize(_D("0.01"))
+        freight_disp = f"-{_money(eff)} <span class=\"tooltip\"><button type=\"button\" class=\"info-btn\" style=\"width:16px;height:16px;font-size:0.6rem\" aria-label=\"Freight info\">ⓘ</button><span class=\"tip\">{row.buyer.miles}mi × ${config.farm.freight_per_mile}/mi ÷ 1000 = { _money(eff) }/bu</span></span>"
+    else:
+        freight_disp = "-" + _money(row.buyer.trucking)
     return {
         "name": row.buyer.name,
         "estimated": row.estimated,
         "status": status,
         "pill": _pill(status),
         "gross": gross if row.has_bid else "—",
-        "freight": "-" + _money(row.buyer.trucking),
+        "freight": freight_disp,
         "net": _money(row.net),
         "net_cls": "pos" if above else "neg",
         "margin": f"{'+' if above else ''}{_pct(row.margin_pct)}",
@@ -499,7 +506,7 @@ def _build_alert_rows(config: Config) -> str:
     <input name="alert_thresholds" type="text" value="{thresh}" placeholder="5,10,15">
   </div>
   <div class="form-row"><span class="fname">Method</span>
-    <select name="alert_method" style="width:100%;padding:11px;border:1px solid var(--border);border-radius:8px;background:var(--bg)">
+    <select name="alert_method" style="width:100%;padding:11px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text)">
       <option value="desktop" {"selected" if a.method=="desktop" else ""}>Desktop</option>
       <option value="email" {"selected" if a.method=="email" else ""}>Email</option>
       <option value="sms" {"selected" if a.method=="sms" else ""}>SMS</option>
@@ -605,17 +612,17 @@ def render_dashboard(config: Config, bids: dict, statuses: dict | None = None,
 <div class="wrap">
   <div class="stats">
     <div class="stat hero-stat">
-      <div class="label">Breakeven price</div>
+      <div class="label">Breakeven price <span class="tooltip"><button type="button" class="info-btn" aria-label="Breakeven info">ⓘ</button><span class="tip">Total cost ÷ projected bushels. Drop decimal: shown as $/bu to 2 decimals; bushels shown as integer (no decimals).</span></span></div>
       <div class="value">{be_display}<span style="font-size:1rem;color:var(--text-muted)">/bu</span></div>
       <div class="sub">{_money_compact(cost)} total cost</div>
     </div>
     <div class="stat">
-      <div class="label">Projected crop</div>
+      <div class="label">Projected crop <span class="tooltip"><button type="button" class="info-btn" aria-label="Crop info">ⓘ</button><span class="tip">Bushels = acres × yield. Displayed as integer (drop decimal = true). # behind price is miles for freight calc.</span></span></div>
       <div class="value">{bushels:,.0f}</div>
       <div class="sub">bu &middot; {config.farm.acres:,.0f} ac &times; {config.farm.yield_per_acre:.0f}</div>
     </div>
     <div class="stat">
-      <div class="label">Best net bid</div>
+      <div class="label">Best net bid <span class="tooltip"><button type="button" class="info-btn" aria-label="Net info">ⓘ</button><span class="tip">Net = gross − freight. Freight = miles × ${config.farm.freight_per_mile}/mi ÷ 1000 bu/load.</span></span></div>
       <div class="value">{_money(best_net)}</div>
       <div class="sub">after trucking</div>
     </div>
@@ -630,8 +637,13 @@ def render_dashboard(config: Config, bids: dict, statuses: dict | None = None,
   <div class="buyer-table-wrap">
     <table class="buyer-table">
       <thead><tr>
-        <th>Buyer / status</th><th>Gross</th><th>Freight</th><th>Net</th>
-        <th>Margin</th><th>Tiers cleared</th><th>Updated</th>
+        <th>Buyer / status <span class="tooltip"><button type="button" class="info-btn" style="width:16px;height:16px;font-size:0.6rem" aria-label="Buyer info">ⓘ</button><span class="tip">Buyer name + status pill. Fresh=scraped today.</span></span></th>
+        <th>Gross <span class="tooltip"><button type="button" class="info-btn" style="width:16px;height:16px;font-size:0.6rem">ⓘ</button><span class="tip">Cash bid at plant, $/bu</span></span></th>
+        <th>Freight <span class="tooltip"><button type="button" class="info-btn" style="width:16px;height:16px;font-size:0.6rem">ⓘ</button><span class="tip">Trucking cost: miles × $/mi ÷ 1000. Click mileage to edit.</span></span></th>
+        <th>Net <span class="tooltip"><button type="button" class="info-btn" style="width:16px;height:16px;font-size:0.6rem">ⓘ</button><span class="tip">Gross − freight. Hover freight for miles breakdown.</span></span></th>
+        <th>Margin <span class="tooltip"><button type="button" class="info-btn" style="width:16px;height:16px;font-size:0.6rem">ⓘ</button><span class="tip">(Net − breakeven) ÷ breakeven</span></span></th>
+        <th>Tiers cleared <span class="tooltip"><button type="button" class="info-btn" style="width:16px;height:16px;font-size:0.6rem">ⓘ</button><span class="tip">Click tier to edit thresholds</span></span></th>
+        <th>Updated <span class="tooltip"><button type="button" class="info-btn" style="width:16px;height:16px;font-size:0.6rem">ⓘ</button><span class="tip">Last bid update time</span></span></th>
       </tr></thead>
       <tbody>{table_rows}</tbody>
     </table>
