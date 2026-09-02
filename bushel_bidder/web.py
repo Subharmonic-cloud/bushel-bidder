@@ -669,6 +669,17 @@ def render_dashboard(config: Config, bids: dict, statuses: dict | None = None,
       </div>
     </form>
   </div>
+  <div class="section-head"><span>Add elevator</span> <span class="tooltip"><button type="button" class="info-btn" aria-label="Add info">ⓘ</button><span class="tip">Manual elevators are always editable. No scraping — just enter the bid.</span></span></div>
+  <div class="form-card">
+    <form method="post" action="/buyers/add">
+      <div class="farm-grid">
+        <div class="form-row"><span class="fname">Name</span><input name="new_name" type="text" placeholder="e.g. Jamestown Elevator" style="width:100%"></div>
+        <div class="form-row"><span class="fname">Trucking $/bu</span><input name="new_trucking" type="number" step="0.01" min="0" placeholder="0.07"></div>
+        <div class="form-row"><span class="fname">Miles</span><input name="new_miles" type="number" step="1" min="0" placeholder="30"></div>
+      </div>
+      <div class="form-actions"><button type="submit" class="btn-save">Add manual elevator</button><div class="form-hint">Added to config.json as manual — shows immediately in table & bids.</div></div>
+    </form>
+  </div>
   <div class="section-head" id="alerts"><span>Alerts</span> <span class="tooltip"><button type="button" class="info-btn" aria-label="Alerts info">ⓘ</button><span class="tip">Set profit thresholds and how you want to be notified. Test sends a sample.</span></span></div>
   <div class="form-card">
     <form method="post" action="/alerts">
@@ -958,6 +969,49 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.send_header("Location", "/")
                 self.end_headers()
                 return
+            if self.path.startswith("/buyers"):
+                if self.path.startswith("/buyers/add"):
+                    try:
+                        import dataclasses, re
+                        from decimal import Decimal as _D
+                        name = body.get("new_name", [""])[0].strip()
+                        if name:
+                            bid = name.lower().replace(" ", "_")
+                            bid = re.sub(r"[^a-z0-9_]", "", bid)[:20] or "custom"
+                            # ensure unique
+                            cfg = self._config()
+                            existing = {b.id for b in cfg.buyers}
+                            orig = bid
+                            n = 2
+                            while bid in existing:
+                                bid = f"{orig}_{n}"
+                                n += 1
+                            try:
+                                trucking = _D(body.get("new_trucking", ["0.07"])[0] or "0.07")
+                            except Exception:
+                                trucking = _D("0.07")
+                            try:
+                                miles = _D(body.get("new_miles", ["30"])[0] or "30")
+                            except Exception:
+                                miles = _D("30")
+                            from .models import Buyer
+                            new_b = Buyer(id=bid, name=name, trucking=trucking, miles=miles, source="manual", method="manual")
+                            new_cfg = dataclasses.replace(cfg, buyers=cfg.buyers + (new_b,))
+                            from .storage import save_config
+                            save_config(new_cfg)
+                            flash = f"Added {name} ✓"
+                        else:
+                            flash = "Name required"
+                    except Exception as e:
+                        flash = f"Add failed: {e}"
+                    try:
+                        self.server.last_flash = flash
+                    except Exception:
+                        pass
+                    self.send_response(303)
+                    self.send_header("Location", "/")
+                    self.end_headers()
+                    return
             self.send_response(404)
             self.end_headers()
             return

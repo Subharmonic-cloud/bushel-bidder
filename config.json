@@ -19,7 +19,7 @@
       "scrape_url": "https://harvestonelcp.com/cashbidssingle-2471?embed=y",
       "scrape_pattern": "\\$\\s?([0-9]{1,2}\\.[0-9]{2})",
       "extractor": "harvestone",
-      "miles": "45"
+      "miles": "45.00"
     },
     {
       "id": "wilton",
@@ -32,7 +32,7 @@
       "scrape_url": "https://www.wiltonfarmerselevator.com/index.cfm?show=11&mid=5&theLocation=1&cmid=28&layout=19",
       "scrape_pattern": "\\$\\s?([0-9]{1,2}\\.[0-9]{2})",
       "extractor": "wilton",
-      "miles": "22"
+      "miles": "22.00"
     },
     {
       "id": "gevo",
@@ -45,7 +45,20 @@
       "scrape_url": "https://gevonorthdakota.gevo.com/cash-bids",
       "scrape_pattern": "\\$\\s?([0-9]{1,2}\\.[0-9]{2})",
       "extractor": "ocr",
-      "miles": "38"
+      "miles": "38.00"
+    },
+    {
+      "id": "other_manual",
+      "name": "Other Elevator (manual)",
+      "trucking": "0.07",
+      "source": "manual",
+      "method": "manual",
+      "basis": "0.05",
+      "uncert": null,
+      "scrape_url": null,
+      "scrape_pattern": null,
+      "extractor": null,
+      "miles": "30.00"
     }
   ],
   "alerts": {
